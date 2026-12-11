@@ -9,6 +9,9 @@ Qmax, Distribution) and never change the optimizer.
     phi = tost.roi_tools.phi_S(opt, positions, weights)
     image, kw = tost.roi_tools.roi_image(opt, values)
     ax.imshow(image, **kw)
+
+ensure_roi is the one function that changes the optimizer: it (re)builds the ROI when the settings differ from the last
+build done through it.
 """
 import numpy as np
 
@@ -68,3 +71,23 @@ def roi_image(opt, values):
     image[iy + M, ix + M] = np.asarray(values)
     e = (M + 0.5)*dq
     return image, dict(origin="lower", extent=(-e, e, -e, e))
+
+
+def _roi_key(opt, q_f, q_f2, mode, s_trend, D0, g_trend):
+    """Everything the ROI depends on; ensure_roi stores it on opt after a build and compares against it."""
+    f = lambda v: None if v is None else float(v)
+    return (f(q_f), f(q_f2), mode, s_trend, f(D0), g_trend, f(opt.Qmax), id(opt.Target))
+
+
+def ensure_roi(opt, q_f, q_f2=None, mode="radial", s_trend="hard", D0=None, g_trend="linear", batch_size=100):
+    """
+    Build the ROI of opt unless it was already built through ensure_roi with exactly these settings (and the same Qmax and
+    Target). Optimization.optimize builds the ROI only once per object; use this when an optimizer is reused for several runs
+    with other settings (WeightedOptimization.optimize_weighted does). Returns the ROI indices (opt.kroi).
+    """
+    D0 = opt.D0 if D0 is None else D0
+    key = _roi_key(opt, q_f, q_f2, mode, s_trend, D0, g_trend)
+    if getattr(opt, "_roi", None) != key:
+        opt.build_roi(q_f, q_f2=q_f2, mode=mode, s_trend=s_trend, D0=D0, g_trend=g_trend, batch_size=batch_size)
+        opt._roi = key
+    return opt.kroi

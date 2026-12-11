@@ -108,9 +108,9 @@ class WeightedOptimization(Optimization):
         """
         if verbose is not None:
             self.verbose = bool(verbose)
-        self.ensure_roi(q_f, q_f2=kwargs.get("q_f2"), mode=kwargs.get("mask_mode", "radial"),
-                        s_trend=kwargs.get("s_trend", "hard"), D0=D0, g_trend=kwargs.get("g_trend", "linear"),
-                        batch_size=kwargs.get("batch_size", 1))
+        roi_tools.ensure_roi(self, q_f, q_f2=kwargs.get("q_f2"), mode=kwargs.get("mask_mode", "radial"),
+                             s_trend=kwargs.get("s_trend", "hard"), D0=D0, g_trend=kwargs.get("g_trend", "linear"),
+                             batch_size=kwargs.get("batch_size", 1))
         self._L = jnp.asarray(self.Distribution.BoxSize[:2], dtype=jnp.float64)
         self.masked_pos = (jnp.zeros((0, 2), dtype=jnp.float64) if masked_pos is None
                            else jnp.asarray(masked_pos, dtype=jnp.float64))

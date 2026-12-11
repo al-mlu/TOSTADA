@@ -82,17 +82,15 @@ class Optimization:
 
         batch_size : int, optional
             batch_size_fac for Sk_jax_custom when the ROI is built. Default : 100
-
-        The ROI is (re)built whenever q_f, q_f2, mask_mode, s_trend, D0, g_trend, Qmax or the Target differ from the last build,
-        so repeated calls with new settings are not silently ignored.
         """
         if verbose is not None:
             self.verbose = bool(verbose)
         inputs = self.init_positions.flatten() if positions is None else positions.flatten()
         D0 = self.D0 if D0 is None else D0
         self.current_iter=0
-        self.ensure_roi(q_f, q_f2=kwargs.get('q_f2'), mode=mask_mode, s_trend=kwargs.get('s_trend','hard'),
-                        D0=D0, g_trend=kwargs.get('g_trend','linear'), batch_size=kwargs.get('batch_size',100))
+        if not hasattr(self, 'KX_roi'):
+            self.build_roi(q_f, q_f2=kwargs.get('q_f2'), mode=mask_mode,s_trend=kwargs.get('s_trend','hard'),
+                           D0=D0, g_trend=kwargs.get('g_trend','linear'), batch_size=kwargs.get('batch_size',100))
         self.masked_pos = (jnp.zeros((0, 2), dtype=jnp.float64) if masked_pos is None  else jnp.asarray(masked_pos, dtype=jnp.float64))
         self._L = jnp.asarray(self.Distribution.BoxSize[:2], dtype=jnp.float64)
         # no bounds on the positions: S and the overlap term are periodic, so walls at +-L/2 would only pin
@@ -232,21 +230,6 @@ class Optimization:
             raise ValueError("mask_mode must be 'radial' or 'rect', got {!r}".format(mode))
         return masked_S
 
-    def _roi_key(self, q_f, q_f2, mode, s_trend, D0, g_trend):
-        """Everything the ROI depends on; build_roi stores it, ensure_roi compares against it."""
-        f = lambda v: None if v is None else float(v)
-        return (f(q_f), f(q_f2), mode, s_trend, f(D0), g_trend, f(self.Qmax), id(self.Target))
-
-    def ensure_roi(self, q_f, q_f2=None, mode='radial', s_trend='hard', D0=None, g_trend='linear', batch_size=100):
-        """
-        Build the ROI unless it was already built with exactly these settings (and the same Qmax and Target).
-        Returns the ROI indices (self.kroi).
-        """
-        D0 = self.D0 if D0 is None else D0
-        if getattr(self, '_roi', None) != self._roi_key(q_f, q_f2, mode, s_trend, D0, g_trend):
-            self.build_roi(q_f, q_f2=q_f2, mode=mode, s_trend=s_trend, D0=D0, g_trend=g_trend, batch_size=batch_size)
-        return self.kroi
-    
     def build_roi(self, q_f, q_f2=None, mode='radial', s_trend='hard', **kwargs):
         """
         Precompute the flat list of k-vectors inside the ROI. 
@@ -328,7 +311,6 @@ class Optimization:
             self.W_roi = self.weights_sterm(None, Sq=[self.KX_roi, self.KY_roi],
                 dmean=self.Distribution.dmean, trend=s_trend).astype(jnp.float64)
         self.sumW_roi = jnp.sum(self.W_roi)
-        self._roi = self._roi_key(q_f, q_f2, mode, s_trend, D0g, g_trend)
         self._log("ROI: {m} of {t} k-points".format(m=idx.shape[0], t=K))
         return idx 
 
