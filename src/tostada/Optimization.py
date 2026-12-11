@@ -36,7 +36,7 @@ class Optimization:
         self.Target = Target
         self.Qmax = Qmax
         self.D0 = self.Distribution.diameter
-        self.q_i = 0.5*2*jnp.pi/self.Distribution.BoxSize[0]   # half the first shell 2 pi / L: only q = 0 is excluded
+        self.q_i = 0.5*2*jnp.pi/self.Distribution.BoxSize[0]
         self.verbose = True
 
     def _log(self, msg):
@@ -65,7 +65,7 @@ class Optimization:
         masked_pos : ndarray, optional
             Positions that need to be considered for objective function (and gradients) but that are fixed during optimization. Default : None
         mask_mode : str, optional
-            Shape of the ROI in the reciprocal space: 'radial' (q_i <= |q| < q_f) or 'rect' (|q_x| <= q_f, |q_y| <= q_f2). Default : 'radial'
+            Shape of the ROI in the reciprocal space: 'radial' (q_i < |q| < q_f) or 'rect' (|q_x| <= q_f, |q_y| <= q_f2). Default : 'radial'
         verbose : bool, optional
             Print progress (ROI size, every 5th iteration, final state). None keeps the current setting (self.verbose, default True).
 
@@ -218,20 +218,16 @@ class Optimization:
         return dgterm
 
     def mask_Sq(self,Sq,q_f,q_f2=None,mode='radial'):
-        """
-        Zero S outside the ROI. The ROI always contains the first shell |q| = 2 pi / L and excludes only q = 0.
-        The cut sits at q_i = pi / L, halfway between them: the k-values of Sk_jax_custom are rounded to 4 decimals,
-        so a cut exactly at 2 pi / L would include or drop the first shell depending on L (B8).
-        """
+        
         qdist = jnp.hypot(Sq[0], Sq[1])
-        q_cut = self.q_i
         if (mode=='radial'):
             masked_S = jnp.where(jnp.logical_or((qdist >= q_f),
-                                                (qdist < q_cut)), 0, Sq[2])
+                                                (qdist <= self.q_i)), 0, Sq[2])
         elif (mode=='rect'):
             q_f2 = q_f if q_f2 is None else q_f2
             masked_S = jnp.where(jnp.logical_and(jnp.abs(Sq[0])<=q_f,jnp.abs(Sq[1])<=q_f2 ), Sq[2],0 )
-            masked_S = jnp.where(qdist < q_cut,0,masked_S)
+            #masked_S[qdist<=self.q_i] = 0
+            masked_S = jnp.where(qdist<=self.q_i,0,masked_S)
         else:
             raise ValueError("mask_mode must be 'radial' or 'rect', got {!r}".format(mode))
         return masked_S
@@ -265,7 +261,7 @@ class Optimization:
                     q_f along the y direction. 
                 
         mode : str, optional
-            Shape of the ROI in the reciprocal space: 'radial' (q_i <= |q| < q_f) or 'rect' (|q_x| <= q_f, |q_y| <= q_f2). Default : 'radial'
+            Shape of the ROI in the reciprocal space: 'radial' (q_i < |q| < q_f) or 'rect' (|q_x| <= q_f, |q_y| <= q_f2). Default : 'radial'
                 
         s_trend : str, optional
             Trends for structure factor weights. Possible inputs: 'hard' (hard mask for S(q_i<q<q_f)) and 'soft' (soft mask for S(q_i<q<q_f))
@@ -294,14 +290,13 @@ class Optimization:
         Sq = dist.Sk_jax_custom(kmax=self.Qmax,batch_size_fac=bsf)
         self.Sq = Sq # reuse for Gr
         qdist = jnp.hypot(Sq[0], Sq[1])
-        q_cut = self.q_i                        # first shell |q| = 2 pi / L always in the ROI, only q = 0 out (B8, see mask_Sq)
         if (mode == 'radial'):                  
-            keep = jnp.logical_and(qdist < q_f, qdist >= q_cut)
+            keep = jnp.logical_and(qdist < q_f, qdist > self.q_i)
         elif (mode == 'rect'):                                   
             q_f2 = q_f if q_f2 is None else q_f2                 
             keep = jnp.logical_and(                              
                 jnp.logical_and(jnp.abs(Sq[0]) <= q_f, jnp.abs(Sq[1]) <= q_f2),
-                qdist >= q_cut)             
+                qdist > self.q_i)             
         keep = jnp.ravel(keep)
         g_trend = kwargs.get('g_trend','linear')
         K = keep.shape[0] 
@@ -337,60 +332,6 @@ class Optimization:
         self._log("ROI: {m} of {t} k-points".format(m=idx.shape[0], t=K))
         return idx 
 
-    # ------------------------------------------------------------------------------------------------
-    # Evaluation on the ROI
-    # ------------------------------------------------------------------------------------------------
-
-    def S_roi(self, positions=None, weights=None):
-        """
-        Structure factor S(q) = |sum_j w_j exp(i q.r_j)|^2 / N on the ROI vectors (after build_roi), computed with Sk_jax_custom
-        on the same grid the ROI was taken from.
-
-        Parameters
-        ----------
-        positions : ndarray (N, 2), optional
-            All positions (with masked points: [free, masked]). Default : positions of self.Distribution.
-        weights : ndarray (N,), optional
-            Real or complex weights. Default : all 1.
-
-        Notes
-        -----
-        Sk_jax_custom uses exp(+i q.r); S(-q) is obtained with np.conj(weights). Computed in float32 (relative error ~1e-5).
-        """
-        pos = np.asarray(self.Distribution.positions if positions is None else positions)[:, :2]
-        dist = PointDistribution(pos, 0.0, self.Distribution.BoxSize, weights=weights)
-        grid = dist.Sk_jax_custom(kmax=self.Qmax, batch_size_fac=1)
-        return np.ravel(np.asarray(grid[2]))[np.asarray(self.kroi)]
-
-    def phi_S(self, positions=None, weights=None):
-        """
-        Target part of the objective, sum_q W (S - T)^2 / sum_q W over the ROI, without the overlap term.
-        The overlap term is measured relative to a random pattern and can be negative, so only phi_S tells how well the target is met.
-        Arguments as in S_roi.
-        """
-        S = self.S_roi(positions, weights)
-        W = np.asarray(self.W_roi)
-        return float(np.sum(W*(S - np.asarray(self.T_roi))**2)/np.sum(W))
-
-    def roi_image(self, values):
-        """
-        Place one value per ROI vector into a 2D image for plotting (NaN outside the ROI).
-
-        Returns
-        -------
-        image : ndarray (2M+1, 2M+1)
-        imshow_kw : dict
-            origin and extent, use as ax.imshow(image, **imshow_kw).
-        """
-        dq = 2*np.pi/float(self.Distribution.BoxSize[0])
-        ix = np.rint(np.asarray(self.KX_roi)/dq).astype(int)
-        iy = np.rint(np.asarray(self.KY_roi)/dq).astype(int)
-        M = int(np.abs(np.concatenate([ix, iy])).max())
-        image = np.full((2*M + 1, 2*M + 1), np.nan)
-        image[iy + M, ix + M] = np.asarray(values)
-        e = (M + 0.5)*dq
-        return image, dict(origin="lower", extent=(-e, e, -e, e))
-    
     def build_vtable(self, u, qdist, D0g, nr=4000, nbin=4000):
         """
         V(r) = sum_k u_k cos(k.r),

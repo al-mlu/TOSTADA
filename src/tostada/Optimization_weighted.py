@@ -49,6 +49,7 @@ from scipy.optimize import minimize
 
 from tostada.Optimization import Optimization
 from tostada.PointDistribution import PointDistribution
+from tostada.util import roi_tools
 
 __all__ = ["WeightedOptimization", "WeightedResult"]
 
@@ -370,7 +371,7 @@ class WeightedOptimization(Optimization):
         def phi_S_only(x):
             """Target term without overlap, in float64 (for the history and the result)."""
             pos, u, v = split(x)
-            return self.phi_S(np.vstack([np.asarray(pos), masked]), u + 1j * v)
+            return roi_tools.phi_S(self, np.vstack([np.asarray(pos), masked]), u + 1j * v)
 
         phi_S_start = phi_S_only(x)
         lam = np.zeros(len(self._constraints(np.ones(n), np.zeros(n), norm, weights)[0]))
