@@ -97,7 +97,7 @@ class WeightedOptimization(Optimization):
     """``Optimization`` with weights in the objective and gradient.
 
     Parameters as ``Optimization(Distribution, Qmax, Target)``. ``Target`` may contain NaN (vectors that are not
-    prescribed, see ``targets.target_grid_from_image``).
+    prescribed, see ``util.image_targets.target_grid_from_image``).
     """
 
     def prepare(self, q_f, D0=0.0, masked_pos=None, verbose=None, **kwargs):

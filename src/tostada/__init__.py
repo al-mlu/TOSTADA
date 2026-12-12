@@ -44,7 +44,7 @@ from .util.materials import Material #noqa : F401
 from .plot_util import Visualize #noqa : F401
 from .Optimization import Optimization # noqa : F401
 from .Optimization_weighted import WeightedOptimization, WeightedResult # noqa : F401
-from . import targets # noqa : F401
+from .util import image_targets # noqa : F401
 from .util import roi_tools # noqa : F401
 from .Optimization_phase import Optimization_phase # noqa : F401
 from .monte_carlo import MonteCarlo # noqa : F401
